@@ -8,6 +8,24 @@ function saveParkingReport(x,reason){const all=parkingReports();all[x.id]={reaso
 function deleteParkingReport(id){const all=parkingReports();delete all[id];localStorage.setItem(PARK_REPORTS_KEY,JSON.stringify(all))}
 let mode=localStorage.getItem('tp-mode')||'all',fuel=localStorage.getItem('tp-fuel')||'e10',fuelDetails=new Map(),markers=[],selected=null,target=null,targetMarker=null,userMarker=null,searchTimer,fuelStations=[],fuelLoading=false,fuelError='',fuelRequestKey='',fuelFetchedAt=0,parkingItems=[],parkingLoading=false,parkingError='',parkingRequestKey='',parkingDiag={loaded:0,excluded:0,shown:0},parkingAbort=null,parkingSeq=0;
 const map=new maplibregl.Map({container:'map',style:'https://tiles.openfreemap.org/styles/liberty',center:[10.235,47.965],zoom:11.1,attributionControl:true});
+// Hide only parking POIs from the vector basemap, preserving its original filters.
+function hideBasemapParking(){
+  for(const layer of map.getStyle()?.layers||[]){
+    if(layer.type!=='symbol'||layer['source-layer']!=='poi')continue;
+    const original=map.getFilter(layer.id);
+    // MapLibre supports legacy property filters and expression filters.
+    const exclusion=['!=','class','parking'];
+    const expressionExclusion=['!=',['get','class'],'parking'];
+    function isExpression(f){
+      if(!Array.isArray(f))return false;
+      if(['all','any','none'].includes(f[0]))return f.slice(1).some(isExpression);
+      return Array.isArray(f[1])||['match','case','let','boolean','to-boolean'].includes(f[0]);
+    }
+    const rule=isExpression(original)?expressionExclusion:exclusion;
+    try{map.setFilter(layer.id,original?['all',original,rule]:rule)}catch(error){console.warn('Parking POI filter:',layer.id,error)}
+  }
+}
+map.on('style.load',hideBasemapParking);
 const parkingLoadPill=document.createElement('div');
 parkingLoadPill.id='parking-load-pill';
 parkingLoadPill.setAttribute('aria-live','polite');
@@ -368,7 +386,7 @@ map.on('load',()=>{const c=map.getCenter();if(!target)target={lat:c.lat,lon:c.ln
 function showInfo(){const box=document.getElementById('placeDetail'),reports=parkingReports(),entries=Object.entries(reports);box.className='place-detail expanded';box.innerHTML=`<div class="detail-top"><div><div class="type">INFO</div><div class="detail-title">Datenquellen</div></div><button class="detail-close">×</button></div><div class="info-copy"><strong>Kraftstoffpreise & Tankstellen</strong><br>MTS-K, bereitgestellt über Tankerkönig · CC BY 4.0. Verwendung ausschließlich zur Verbraucherinformation.<br><a href="https://creativecommons.tankerkoenig.de/" target="_blank" rel="noopener noreferrer">Tankerkönig ↗</a><br><br><strong>Parkplätze</strong><br>Deutschlandweiter Parkdatenbestand: Geofabrik / OpenStreetMap-Mitwirkende · ODbL 1.0. <a href="https://gregorbuerger.github.io/parkdaten-generator/" target="_blank" rel="noopener noreferrer">Parkdatenquelle ↗</a>. Die Datenabdeckung kann örtlich unvollständig sein. Parkbedingungen und Beschilderung bitte vor Ort prüfen.<br><br><button type="button" class="pm2-reports-overview-btn">Gemeldete Parkplätze (${entries.length})</button><div id="pm2ReportsOverview"></div><br><strong>Adresssuche</strong><br>OpenStreetMap / Nominatim. TomTom über Cloudflare als automatische Ergänzung bei fehlenden Hausnummern.<br><br><strong>Karte</strong><br>OpenFreeMap / OpenStreetMap.</div>`;box.querySelector('.detail-close').onclick=()=>box.classList.add('hidden');box.querySelector('.pm2-reports-overview-btn').onclick=()=>showReportsOverview()}
 function showReportsOverview(){const host=document.getElementById('pm2ReportsOverview');if(!host)return;const reports=parkingReports(),entries=Object.entries(reports);if(!entries.length){host.innerHTML='<div class="pm2-reports-empty">Noch keine Parkplätze gemeldet.</div>';return}host.innerHTML=`<div class="pm2-reports-list">${entries.map(([id,r])=>{const x=parkingItems.find(p=>p.id===id),name=x?.name||parkingKindLabel({kind:x?.kind||'parking'}),osm=r.osmType&&r.osmId?`https://www.openstreetmap.org/${r.osmType}/${r.osmId}`:'';return `<div class="pm2-report-item"><strong>${name}</strong><span>${r.reason}</span><div>${x?`<button type="button" data-show-report="${id}">Auf Karte zeigen</button>`:''}${osm?`<a href="${osm}" target="_blank" rel="noopener noreferrer">OSM ↗</a>`:''}<button type="button" data-delete-report="${id}">Löschen</button></div></div>`}).join('')}</div>`;host.querySelectorAll('[data-show-report]').forEach(b=>b.onclick=()=>{const x=parkingItems.find(p=>p.id===b.dataset.showReport);if(!x)return;document.getElementById('placeDetail').classList.add('hidden');map.easeTo({center:[x.lon,x.lat],zoom:16});setTimeout(()=>selectParking(x.id),350)});host.querySelectorAll('[data-delete-report]').forEach(b=>b.onclick=()=>{deleteParkingReport(b.dataset.deleteReport);updateParkingMapLayer(parkingData());showReportsOverview()})}
 document.getElementById('infoBtn').onclick=showInfo;
-const APP_VERSION='5.38';
+const APP_VERSION='5.39';
 let updateRegistration=null,updateCheck=null,updateReady=false;
 const versionBadge=document.querySelector('.version-badge');
 function offerUpdate(){updateReady=true;versionBadge.textContent='Update verfügbar';versionBadge.title='Neue Version laden';versionBadge.setAttribute('aria-label','Neue Version laden');}

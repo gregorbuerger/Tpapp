@@ -1,5 +1,5 @@
-const CACHE='tank-park-v538';
-const ASSETS=['./index.html','./styles.css?v=5.38','./app.js?v=5.38','./manifest.webmanifest?v=5.38','./icon-192.png?v=5.38','./icon-512.png?v=5.38','./apple-touch-icon.png?v=5.38'];
+const CACHE='tank-park-v539';
+const ASSETS=['./index.html','./styles.css?v=5.39','./app.js?v=5.39','./manifest.webmanifest?v=5.39','./icon-192.png?v=5.39','./icon-512.png?v=5.39','./apple-touch-icon.png?v=5.39'];
 self.addEventListener('install',e=>e.waitUntil((async()=>{const c=await caches.open(CACHE);await c.addAll(ASSETS.map(url=>new Request(url,{cache:'reload'})));await self.skipWaiting()})()));
 self.addEventListener('activate',e=>e.waitUntil((async()=>{for(const k of await caches.keys())if(k.startsWith('tank-park-')&&k!==CACHE)await caches.delete(k);await self.clients.claim()})()));
 self.addEventListener('fetch',e=>{

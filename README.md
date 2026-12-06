@@ -1,4 +1,4 @@
-# Tanken & Parken v5.38
+# Tanken & Parken v5.39
 
 ## Parkmodul 2.0 – sauberer Schnitt
 
@@ -39,3 +39,6 @@ TomTom automatisch bei bestaetigter Suche mit fehlender Hausnummer. Kein Token i
 ## v5.38
 - Nominatim-Vorschlaege auch bei Eingabe einer Hausnummer wieder aktiv.
 - Enter und Lupe brechen alte Vorschlagsabfragen ab; TomTom nur bei bestaetigter Suche.
+
+## v5.39
+- Parkplatz-POIs der Vektor-Grundkarte ausblenden; eigene Marker unveraendert.
