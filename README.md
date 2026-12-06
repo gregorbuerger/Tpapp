@@ -1,4 +1,4 @@
-# Tanken & Parken v5.36
+# Tanken & Parken v5.37
 
 ## Parkmodul 2.0 – sauberer Schnitt
 
@@ -35,3 +35,7 @@ TomTom automatisch bei bestaetigter Suche mit fehlender Hausnummer. Kein Token i
 ## v5.36
 - Explizite Suchbestätigung per Enter oder Suchsymbol; Hausnummernsuche ohne parallele Vorschlagsabfrage.
 - Updateprüfung bei Rückkehr und jede Minute im Vordergrund; Versionsanzeige antippen, um ein verfügbares Update zu laden.
+
+## v5.37
+- Nominatim-Vorschlaege auch bei Eingabe einer Hausnummer wieder aktiv.
+- Enter und Lupe brechen alte Vorschlagsabfragen ab; TomTom nur bei bestaetigter Suche.
