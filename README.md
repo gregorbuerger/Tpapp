@@ -1,17 +1,22 @@
-# Tanken & Parken v5.31
+# Tanken & Parken v5.32
 
 ## Parkmodul 2.0 – sauberer Schnitt
 
 - Alle alten Parkplatz-Cache-/Report-Schluessel werden beim Start entfernt.
-- Es gibt nur noch einen Parkplatz-Zustand: `parkingItems` aus der aktuellen Overpass-Abfrage.
+- Es gibt nur noch einen Parkplatz-Zustand: `parkingItems` aus der regionalen GitHub-Parkdatenabfrage.
 - Ergebnisliste, Diagnose und MapLibre-GeoJSON werden aus genau diesem Zustand erzeugt.
 - Keine Migration oder Wiederverwendung alter Parkplatzdaten.
 - `amenity=parking` und `amenity=parking_entrance` werden geladen.
 - Nur explizites Straßenparken (`street_side`, `lane`, `on_kerb` usw.) wird ausgeschlossen.
 - Tankstellenmodul bleibt getrennt und unverändert.
-- Service Worker und Assets sind konsistent auf v5.31 versioniert.
+- Service Worker und Assets sind konsistent auf v5.32 versioniert.
 
 - Kleine UI-Aenderung: Nach Auswahl eines Adressvorschlags wird die Vorschlagsliste sofort geleert und geschlossen.
 
 - Parkmodul 2.0: lokale Meldefunktion pro OSM-Objekt hinzugefügt.
 - Meldungen bleiben ausschließlich auf dem Gerät und färben den betreffenden Parkplatzmarker orange.
+
+## v5.32
+- Regionaler Schwaben-Test: Manifest und Kacheln von GitHub Pages, kein Overpass.
+- Radiusfilter vor bestehender OSM-Filterung; Cache pro Manifest-Version.
+- Kachelverfügbarkeit ist kein Nachweis vollständiger regionaler Abdeckung.

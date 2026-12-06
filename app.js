@@ -1,4 +1,4 @@
-const PARK_RADIUS_KM=1,FUEL_RADIUS_KM=10,OVERPASS='https://overpass-api.de/api/interpreter',API='https://gregorbuerger--6c96ef50bea611f1b1051607ee4eb77e.web.val.run/';
+const PARK_RADIUS_KM=1,FUEL_RADIUS_KM=10,PARK_BASE='https://gregorbuerger.github.io/parkdaten-generator/',API='https://gregorbuerger--6c96ef50bea611f1b1051607ee4eb77e.web.val.run/';
 // Parkmodul 2.0 startet bewusst ohne Altzustand. Alte Parkplatz-Schluessel werden einmalig entfernt.
 for(const k of Object.keys(localStorage)){if(k.startsWith('tp-parking-'))localStorage.removeItem(k)}
 const PARK_REPORTS_KEY='tp-park-reports-v2';
@@ -98,6 +98,53 @@ function updateParkingMapLayer(parks){
   const src=map.getSource(PARK_SOURCE);
   if(src)src.setData(parkingGeoJSON(parks));
 }
+// Regionaler Parkdatenbestand; Cache nur fuer die aktuelle Manifest-Version.
+const parkTileCache=new Map();
+let parkManifest=null,parkManifestAt=0;
+function parkTileKeys(lat,lon,radius){
+  const dy=radius/6371*180/Math.PI,dx=dy/Math.cos((Math.abs(lat)+dy)*Math.PI/180);
+  const keys=[];
+  for(let y=Math.floor((lat-dy)*10);y<=Math.floor((lat+dy)*10);y++)
+    for(let x=Math.floor((lon-dx)*10);x<=Math.floor((lon+dx)*10);x++)keys.push(`${y}_${x}`);
+  return keys;
+}
+async function parkJSON(path,signal){
+  const c=new AbortController(),abort=()=>c.abort();
+  if(signal.aborted)throw new DOMException('Aborted','AbortError');
+  signal.addEventListener('abort',abort,{once:true});
+  const timer=setTimeout(abort,20000);
+  try{
+    const r=await fetch(PARK_BASE+path,{signal:c.signal,cache:'no-store'});
+    if(!r.ok)throw new Error('Parkdaten: HTTP '+r.status);
+    return await r.json();
+  }catch(e){if(signal.aborted)throw new DOMException('Aborted','AbortError');throw new Error(c.signal.aborted?'Parkdaten: Zeitüberschreitung':'Parkdaten: Abruf fehlgeschlagen');}
+  finally{clearTimeout(timer);signal.removeEventListener('abort',abort);}
+}
+async function regionalParking(lat,lon,signal,force){
+  if(force||!parkManifest||Date.now()-parkManifestAt>300000){
+    const m=await parkJSON('manifest.json',signal);
+    if(m.tileDegrees!==0.1||!Array.isArray(m.tiles)||typeof m.generated!=='string')throw new Error('Parkdaten: ungültiges Manifest');
+    if(signal.aborted)throw new DOMException('Aborted','AbortError');
+    if(parkManifest?.generated!==m.generated)parkTileCache.clear();
+    parkManifest=m;parkManifestAt=Date.now();
+  }
+  const m=parkManifest,available=new Set(m.tiles),keys=parkTileKeys(lat,lon,PARK_RADIUS_KM).filter(k=>available.has(k));
+  if(!keys.length)throw new Error('Für diesen Bereich sind noch keine regionalen Parkdaten verfügbar (Testgebiet Schwaben).');
+  const groups=await Promise.all(keys.map(async k=>{
+    const cacheKey=m.generated+':'+k;
+    if(parkTileCache.has(cacheKey))return parkTileCache.get(cacheKey);
+    const j=await parkJSON(k+'.json?v='+encodeURIComponent(m.generated),signal);
+    if(!Array.isArray(j.elements))throw new Error('Parkdaten: ungültige Kachel');
+    if(!signal.aborted){parkTileCache.set(cacheKey,j.elements);if(parkTileCache.size>64)parkTileCache.delete(parkTileCache.keys().next().value);}
+    return j.elements;
+  }));
+  const unique=new Map();
+  for(const e of groups.flat()){
+    const a=e.lat??e.center?.lat,b=e.lon??e.center?.lon;
+    if(Number.isFinite(a)&&Number.isFinite(b)&&km(lat,lon,a,b)<=PARK_RADIUS_KM)unique.set(e.type+':'+e.id,e);
+  }
+  return [...unique.values()];
+}
 async function loadParking(force=false){
   if(mode==='fuel')return;
   if(!target){const c=map.getCenter();target={lat:c.lat,lon:c.lng,label:'Kartenmitte'}}
@@ -112,58 +159,13 @@ async function loadParking(force=false){
     updateParkingMapLayer([]);
   }
   parkingLoading=true;parkingError='';parkingDiag={loaded:0,excluded:0,shown:0};setParkingLoadPill(true,isNewArea?'Parkplätze werden geladen …':'Parkplätze werden aktualisiert …');render();
-  const q=`[out:json][timeout:20];(nwr["amenity"="parking"](around:${PARK_RADIUS_KM*1000},${lat},${lon});nwr["amenity"="parking_entrance"](around:${PARK_RADIUS_KM*1000},${lat},${lon}););out center tags;`;
   try{
-    const endpoints=[OVERPASS,'https://overpass.private.coffee/api/interpreter'];
-    let j=null,lastError=null;
-    // One short retry for overload on the primary, then a bounded fallback.
-    for(let serverIndex=0;serverIndex<endpoints.length&&j===null;serverIndex++){
-      const maxAttempts=serverIndex===0?2:1;
-      for(let attempt=0;attempt<maxAttempts&&j===null;attempt++){
-        if(seq!==parkingSeq||parkingAbort.signal.aborted)return;
-        if(serverIndex>0)setParkingLoadPill(true,'Alternativen Parkplatzserver prüfen …');
-        else if(attempt>0)setParkingLoadPill(true,'Parkplatzserver ausgelastet · erneuter Versuch …');
-        const controller=new AbortController();
-        const onAbort=()=>controller.abort();
-        parkingAbort.signal.addEventListener('abort',onAbort,{once:true});
-        const timer=setTimeout(()=>controller.abort(),12000);
-        let retryable=false;
-        try{
-          const r=await fetch(endpoints[serverIndex],{
-            method:'POST',headers:{'Content-Type':'application/x-www-form-urlencoded;charset=UTF-8'},
-            body:'data='+encodeURIComponent(q),signal:controller.signal
-          });
-          if(!r.ok){
-            lastError=new Error('Overpass '+(serverIndex+1)+': HTTP '+r.status);
-            retryable=[429,502,503,504].includes(r.status);
-            if(!retryable)break;
-          }else{
-            const result=await r.json();
-            if(!Array.isArray(result?.elements))throw new Error('Overpass '+(serverIndex+1)+': JSON ohne elements-Liste');
-            j=result;
-          }
-        }catch(err){
-          if(parkingAbort.signal.aborted||seq!==parkingSeq)return;
-          lastError=new Error('Overpass '+(serverIndex+1)+': '+(controller.signal.aborted?'Zeitüberschreitung':(err?.message||'Netzwerkfehler')));
-          retryable=true;
-        }finally{
-          clearTimeout(timer);
-          parkingAbort.signal.removeEventListener('abort',onAbort);
-        }
-        if(j!==null)break;
-        if(attempt+1<maxAttempts&&retryable){
-          await new Promise(resolve=>setTimeout(resolve,1200));
-        }else break;
-      }
-    }
-    if(j===null)throw lastError||new Error('Overpass-Server nicht erreichbar');
+    const els=await regionalParking(lat,lon,parkingAbort.signal,force);
     if(seq!==parkingSeq)return;
-    if(!Array.isArray(j?.elements))throw new Error('Overpass POST: JSON ohne elements-Liste');
-    const els=j.elements;
     let mapped,items;
     try{mapped=els.map(osmParkingObject);items=mapped.filter(Boolean)}catch(err){throw new Error('OSM-Datenverarbeitung: '+(err?.message||String(err)))}
     parkingItems=items;parkingDiag={loaded:els.length,excluded:els.length-items.length,shown:items.length};parkingLoading=false;parkingError='';setParkingLoadPill(false);render();requestAnimationFrame(()=>updateParkingMapLayer(parkingData()));
-  }catch(e){if(e?.name==='AbortError'||seq!==parkingSeq)return;parkingLoading=false;parkingItems=[];parkingDiag={loaded:0,excluded:0,shown:0};updateParkingMapLayer([]);parkingError=e.message||'Parkdaten konnten nicht geladen werden.';setParkingLoadPill(true,'Parkplätze konnten nicht geladen werden');setTimeout(()=>setParkingLoadPill(false),2200);render()}
+  }catch(e){if(e?.name==='AbortError'||seq!==parkingSeq)return;parkingLoading=false;parkingItems=[];parkingDiag={loaded:0,excluded:0,shown:0};updateParkingMapLayer([]);parkingError=e.message||'Parkdaten konnten nicht geladen werden.';setParkingLoadPill(true,'Parkplätze konnten nicht geladen werden');setTimeout(()=>{if(seq===parkingSeq&&!parkingLoading)setParkingLoadPill(false)},2200);render()}
 }
 function centerPoint(){if(target)return{lat:target.lat,lon:target.lon};const c=map.getCenter();return{lat:c.lat,lon:c.lng}}
 function isOpen(x){
@@ -196,7 +198,7 @@ async function loadFuel(force=false){if(mode==='parking')return;const c=centerPo
   return {...x,type:'fuel',lat:+x.lat,lon:+(x.lng??x.lon),distance:Number.isFinite(+distRaw)?+distRaw:0,dist:Number.isFinite(+distRaw)?+distRaw:0,prices,price:selectedRaw==null?null:+selectedRaw};
 }).filter(x=>Number.isFinite(x.lat)&&Number.isFinite(x.lon));fuelFetchedAt=Date.now()}catch(e){fuelStations=[];fuelError=e.message||'Live-Daten konnten nicht geladen werden.'}finally{fuelLoading=false;render()}}
 function render(){clearFuelResultMarkers();const parks=mode==='fuel'?[]:parkingData(),fuels=mode==='parking'?[]:[...fuelStations].sort((a,b)=>Number(b.isOpen)-Number(a.isOpen)||(a.distance??999)-(b.distance??999));const visibleIds=new Set([...parks,...fuels].map(x=>x.id));if(selected&&!visibleIds.has(selected))selected=null;let count=parks.length+fuels.length,label=mode==='fuel'?`${fuels.length} Tankstellen`:mode==='parking'?`${parks.length} ${parks.length===1?'Parkmöglichkeit':'Parkmöglichkeiten'}`:`${count} Ergebnisse`;
- document.getElementById('resultCount').textContent=label;document.getElementById('miniCount').textContent=label;const sub=mode==='fuel'?`${FUEL_RADIUS_KM} km · ${fuelName()}`:target?`Parken ${PARK_RADIUS_KM} km${mode==='all'?' · Tanken 10 km':''}`:'in der Kartenansicht';document.getElementById('dockSubtitle').textContent=sub;document.getElementById('areaText').textContent=' '+sub;const diag=document.getElementById('parkingDiag');if(diag){diag.textContent=mode==='fuel'?'':`Parkmodul 2.0 · OSM: ${parkingDiag.loaded} geladen · ${parkingDiag.excluded} Straßenparken ausgeschlossen · ${parks.length} angezeigt`;diag.style.display=mode==='fuel'?'none':'block'}const cards=document.getElementById('cards');cards.innerHTML='';
+ if(mode==='parking'&&parkingError)label='Parkdaten nicht verfügbar';document.getElementById('resultCount').textContent=label;document.getElementById('miniCount').textContent=label;const sub=mode==='fuel'?`${FUEL_RADIUS_KM} km · ${fuelName()}`:target?`Parken ${PARK_RADIUS_KM} km${mode==='all'?' · Tanken 10 km':''}`:'in der Kartenansicht';document.getElementById('dockSubtitle').textContent=sub;document.getElementById('areaText').textContent=' '+sub;const diag=document.getElementById('parkingDiag');if(diag){diag.textContent=mode==='fuel'?'':`Parkmodul 2.0 · OSM: ${parkingDiag.loaded} geladen · ${parkingDiag.excluded} ausgeschlossen · ${parks.length} angezeigt`;diag.style.display=mode==='fuel'?'none':'block'}const cards=document.getElementById('cards');cards.innerHTML='';
  updateParkingMapLayer(parks);
  parks.forEach(x=>{const d=x.dist!=null?` · ${x.dist<1?Math.round(x.dist*1000)+' m':x.dist.toFixed(1).replace('.',',')+' km'} zum Ziel`:'';const open=isOpen(x),status=open==null?'':`<span class="open-state ${open?'open':'closed'}">${open?'● Jetzt geöffnet':'● Jetzt geschlossen'}</span>`,details=[x.total?`${x.total} Stellplätze`:null,x.height?`Einfahrt ${x.height}`:null].filter(Boolean).join(' · ');const card=document.createElement('article');card.className='card'+(selected===x.id?' selected':'');card.innerHTML=`<div class="card-head"><div><div class="type">${parkingKindLabel(x)}</div><div class="name">${x.name}</div><div class="distance">${details}${d}</div></div></div>${status}<div class="parking-hours">${hoursText(x)}</div><div class="parking-fee"><strong>${x.fee}</strong>${x.fee2?`<span>${x.fee2}</span>`:''}</div><div class="meta">${fullParkingAddress(x)?fullParkingAddress(x)+' · ':''}${x.source}</div>${x.sourceUrl?`<a class="source-link" href="${x.sourceUrl}" target="_blank" rel="noopener noreferrer">Quelle: ${x.source} ↗</a>`:''}`;card.onclick=e=>{if(!e.target.closest('a'))selectParking(x.id)};cards.appendChild(card)});
  fuels.forEach(x=>{const el=document.createElement('div');const hasPrice=typeof x.price==='number';el.className='marker fuel-marker'+(!x.isOpen?' closed-fuel-marker':'')+(selected===x.id?' selected-marker':'');el.innerHTML=x.isOpen?(hasPrice?`<span>${price(x.price).replace(' €','')}</span><small>${fuelName()}</small>`:`<span class="pump-symbol">⛽</span><small>kein Preis</small>`):`<span class="closed-symbol">×</span><small>Zu</small>`;markers.push(new maplibregl.Marker({element:el}).setLngLat([x.lon,x.lat]).addTo(map));el.onclick=()=>selectFuel(x.id);const card=document.createElement('article');card.className='card fuel-card'+(selected===x.id?' selected':'');card.innerHTML=`<div class="card-head"><div><div class="type">⛽ ${fuelName()}</div><div class="name">${x.name}</div><div class="distance">${x.distance.toFixed(1).replace('.',',')} km · ${x.street||''} ${x.houseNumber||''}, ${x.place||''}</div></div>${x.isOpen?`<div class="fuel-price">${price(x.price)}<small>/l</small></div>`:'<div class="closed-card-label">ZU</div>'}</div><span class="open-state ${x.isOpen?'open':'closed'}">${x.isOpen?'● Geöffnet':'● Geschlossen'}</span><div class="meta">${fetchedText()}${fetchedText()?' · ':''}MTS-K über Tankerkönig · CC BY 4.0</div>`;card.onclick=()=>selectFuel(x.id);cards.appendChild(card)});
@@ -321,7 +323,7 @@ function restorePrefs(){document.querySelectorAll('.filter').forEach(b=>b.classL
 const sheetContent=document.getElementById('sheetContent'),sheetMini=document.getElementById('sheetMini'),sheetToggle=document.getElementById('sheetToggle');function setSheet(minimized){sheetContent.classList.toggle('hidden',minimized);sheetMini.classList.toggle('hidden',!minimized);if(!minimized){document.getElementById('placeDetail').classList.add('hidden');selected=null;render()}}sheetToggle.onclick=()=>setSheet(true);sheetMini.onclick=()=>setSheet(false);
 const sh=document.getElementById('searchHere');map.on('dragend',()=>sh.classList.add('visible'));sh.onclick=()=>{sh.classList.remove('visible');const c=map.getCenter();target={lat:c.lat,lon:c.lng,label:'Kartenmitte'};if(targetMarker)targetMarker.remove();targetMarker=null;document.getElementById('targetInfo').classList.remove('hidden');document.getElementById('targetInfo').innerHTML=`<strong>Kartenbereich</strong><span>Parken ${PARK_RADIUS_KM} km · Tanken ${FUEL_RADIUS_KM} km</span>`;parkingRequestKey='';fuelRequestKey='';render();loadParking(true);loadFuel(true)};document.getElementById('locateBtn').onclick=()=>navigator.geolocation?.getCurrentPosition(p=>{selected=null;target={lat:p.coords.latitude,lon:p.coords.longitude,label:'Mein Standort'};document.getElementById('placeDetail').classList.add('hidden');setSheet(true);if(targetMarker)targetMarker.remove();targetMarker=null;showUserLocation(p.coords.latitude,p.coords.longitude,p.coords.accuracy);document.getElementById('targetInfo').classList.remove('hidden');document.getElementById('targetInfo').innerHTML=`<strong>Mein Standort</strong><span>Parken ${PARK_RADIUS_KM} km · Tanken ${FUEL_RADIUS_KM} km · Genauigkeit ca. ${Math.round(p.coords.accuracy||0)} m</span>`;map.flyTo({center:[target.lon,target.lat],zoom:14});render();loadParking(true);loadFuel(true)},()=>alert('Standort konnte nicht ermittelt werden.'),{enableHighAccuracy:true,timeout:10000,maximumAge:30000});
 map.on('load',()=>{const c=map.getCenter();if(!target)target={lat:c.lat,lon:c.lng,label:'Kartenmitte'};render();requestAnimationFrame(()=>{ensureParkingMapLayers();updateParkingMapLayer(parkingData())});if(mode!=='fuel')loadParking(true);if(mode!=='parking')loadFuel()});
-function showInfo(){const box=document.getElementById('placeDetail'),reports=parkingReports(),entries=Object.entries(reports);box.className='place-detail expanded';box.innerHTML=`<div class="detail-top"><div><div class="type">INFO</div><div class="detail-title">Datenquellen</div></div><button class="detail-close">×</button></div><div class="info-copy"><strong>Kraftstoffpreise & Tankstellen</strong><br>MTS-K, bereitgestellt über Tankerkönig · CC BY 4.0. Verwendung ausschließlich zur Verbraucherinformation.<br><a href="https://creativecommons.tankerkoenig.de/" target="_blank" rel="noopener noreferrer">Tankerkönig ↗</a><br><br><strong>Parkplätze</strong><br>Deutschlandweite Basis: OpenStreetMap. Parkbedingungen und Beschilderung bitte vor Ort prüfen.<br><br><button type="button" class="pm2-reports-overview-btn">Gemeldete Parkplätze (${entries.length})</button><div id="pm2ReportsOverview"></div><br><strong>Karte</strong><br>OpenFreeMap / OpenStreetMap.</div>`;box.querySelector('.detail-close').onclick=()=>box.classList.add('hidden');box.querySelector('.pm2-reports-overview-btn').onclick=()=>showReportsOverview()}
+function showInfo(){const box=document.getElementById('placeDetail'),reports=parkingReports(),entries=Object.entries(reports);box.className='place-detail expanded';box.innerHTML=`<div class="detail-top"><div><div class="type">INFO</div><div class="detail-title">Datenquellen</div></div><button class="detail-close">×</button></div><div class="info-copy"><strong>Kraftstoffpreise & Tankstellen</strong><br>MTS-K, bereitgestellt über Tankerkönig · CC BY 4.0. Verwendung ausschließlich zur Verbraucherinformation.<br><a href="https://creativecommons.tankerkoenig.de/" target="_blank" rel="noopener noreferrer">Tankerkönig ↗</a><br><br><strong>Parkplätze</strong><br>Regionaler Testbestand Schwaben: Geofabrik / OpenStreetMap-Mitwirkende · ODbL 1.0. <a href="https://gregorbuerger.github.io/parkdaten-generator/" target="_blank" rel="noopener noreferrer">Parkdatenquelle ↗</a>. Außerhalb des Testgebiets können Parkdaten fehlen. Parkbedingungen und Beschilderung bitte vor Ort prüfen.<br><br><button type="button" class="pm2-reports-overview-btn">Gemeldete Parkplätze (${entries.length})</button><div id="pm2ReportsOverview"></div><br><strong>Karte</strong><br>OpenFreeMap / OpenStreetMap.</div>`;box.querySelector('.detail-close').onclick=()=>box.classList.add('hidden');box.querySelector('.pm2-reports-overview-btn').onclick=()=>showReportsOverview()}
 function showReportsOverview(){const host=document.getElementById('pm2ReportsOverview');if(!host)return;const reports=parkingReports(),entries=Object.entries(reports);if(!entries.length){host.innerHTML='<div class="pm2-reports-empty">Noch keine Parkplätze gemeldet.</div>';return}host.innerHTML=`<div class="pm2-reports-list">${entries.map(([id,r])=>{const x=parkingItems.find(p=>p.id===id),name=x?.name||parkingKindLabel({kind:x?.kind||'parking'}),osm=r.osmType&&r.osmId?`https://www.openstreetmap.org/${r.osmType}/${r.osmId}`:'';return `<div class="pm2-report-item"><strong>${name}</strong><span>${r.reason}</span><div>${x?`<button type="button" data-show-report="${id}">Auf Karte zeigen</button>`:''}${osm?`<a href="${osm}" target="_blank" rel="noopener noreferrer">OSM ↗</a>`:''}<button type="button" data-delete-report="${id}">Löschen</button></div></div>`}).join('')}</div>`;host.querySelectorAll('[data-show-report]').forEach(b=>b.onclick=()=>{const x=parkingItems.find(p=>p.id===b.dataset.showReport);if(!x)return;document.getElementById('placeDetail').classList.add('hidden');map.easeTo({center:[x.lon,x.lat],zoom:16});setTimeout(()=>selectParking(x.id),350)});host.querySelectorAll('[data-delete-report]').forEach(b=>b.onclick=()=>{deleteParkingReport(b.dataset.deleteReport);updateParkingMapLayer(parkingData());showReportsOverview()})}
 document.getElementById('infoBtn').onclick=showInfo;
-async function checkForUpdate(manual=false){const status=document.getElementById('updateStatus');if(manual){status.textContent='Suche nach Update …';status.classList.remove('hidden')}try{if(!('serviceWorker'in navigator))return;const reg=await navigator.serviceWorker.getRegistration()||await navigator.serviceWorker.register('./sw.js?v=5.31',{updateViaCache:'none'});await reg.update();if(manual){status.textContent='v5.31 ist aktuell.';setTimeout(()=>status.classList.add('hidden'),2200)}}catch{if(manual)status.textContent='Updateprüfung fehlgeschlagen.'}}document.getElementById('updateBtn').onclick=()=>checkForUpdate(true);if('serviceWorker'in navigator){navigator.serviceWorker.register('./sw.js?v=5.31',{updateViaCache:'none'}).then(reg=>{reg.update();setInterval(()=>reg.update(),30*60*1000)});navigator.serviceWorker.addEventListener('controllerchange',()=>{if(!window.__reloading){window.__reloading=true;location.reload()}})}
+async function checkForUpdate(manual=false){const status=document.getElementById('updateStatus');if(manual){status.textContent='Suche nach Update …';status.classList.remove('hidden')}try{if(!('serviceWorker'in navigator))return;const reg=await navigator.serviceWorker.getRegistration()||await navigator.serviceWorker.register('./sw.js?v=5.32',{updateViaCache:'none'});await reg.update();if(manual){status.textContent='v5.32 ist aktuell.';setTimeout(()=>status.classList.add('hidden'),2200)}}catch{if(manual)status.textContent='Updateprüfung fehlgeschlagen.'}}document.getElementById('updateBtn').onclick=()=>checkForUpdate(true);if('serviceWorker'in navigator){navigator.serviceWorker.register('./sw.js?v=5.32',{updateViaCache:'none'}).then(reg=>{reg.update();setInterval(()=>reg.update(),30*60*1000)});navigator.serviceWorker.addEventListener('controllerchange',()=>{if(!window.__reloading){window.__reloading=true;location.reload()}})}

@@ -1,12 +1,12 @@
-const CACHE='tank-park-v531';
+const CACHE='tank-park-v532';
 const ASSETS=[
   './index.html',
-  './styles.css?v=5.31',
-  './app.js?v=5.31',
-  './manifest.webmanifest?v=5.31',
-  './icon-192.png?v=5.31',
-  './icon-512.png?v=5.31',
-  './apple-touch-icon.png?v=5.31'
+  './styles.css?v=5.32',
+  './app.js?v=5.32',
+  './manifest.webmanifest?v=5.32',
+  './icon-192.png?v=5.32',
+  './icon-512.png?v=5.32',
+  './apple-touch-icon.png?v=5.32'
 ];
 self.addEventListener('install',e=>{
   self.skipWaiting();
