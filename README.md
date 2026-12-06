@@ -1,4 +1,4 @@
-# Tanken & Parken v5.35
+# Tanken & Parken v5.36
 
 ## Parkmodul 2.0 – sauberer Schnitt
 
@@ -31,3 +31,7 @@
 
 ## v5.35 automatische Adresssuche
 TomTom automatisch bei bestaetigter Suche mit fehlender Hausnummer. Kein Token im Client. Worker v1.2 mit CORS und Monatskontingent erforderlich. Lizenzklaerung vor oeffentlicher Freigabe.
+
+## v5.36
+- Explizite Suchbestätigung per Enter oder Suchsymbol; Hausnummernsuche ohne parallele Vorschlagsabfrage.
+- Updateprüfung bei Rückkehr und jede Minute im Vordergrund; Versionsanzeige antippen, um ein verfügbares Update zu laden.
