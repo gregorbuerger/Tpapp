@@ -1,4 +1,4 @@
-# Tanken & Parken v5.33
+# Tanken & Parken v5.34
 
 ## Parkmodul 2.0 – sauberer Schnitt
 
@@ -9,7 +9,7 @@
 - `amenity=parking` und `amenity=parking_entrance` werden geladen.
 - Nur explizites Straßenparken (`street_side`, `lane`, `on_kerb` usw.) wird ausgeschlossen.
 - Tankstellenmodul bleibt getrennt und unverändert.
-- Service Worker und Assets sind konsistent auf v5.33 versioniert.
+- Service Worker und Assets sind konsistent auf v5.34 versioniert.
 
 - Kleine UI-Aenderung: Nach Auswahl eines Adressvorschlags wird die Vorschlagsliste sofort geleert und geschlossen.
 
@@ -24,3 +24,7 @@
 ## v5.33
 - Deutschlandweiter Datenbestand; regionaler Testhinweis entfernt.
 - Erfolgreiche GPS-Ortung leert Suchfeld und Vorschlaege.
+
+## v5.34
+- Gebührenpflichtige Kundenparkhäuser und Kundentiefgaragen anzeigen, mit Zugangshinweis.
+- Übrige Kundenparkplätze und private Parkplätze weiterhin ausschließen.
