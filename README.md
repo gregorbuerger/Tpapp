@@ -1,4 +1,4 @@
-# Tanken & Parken v5.32
+# Tanken & Parken v5.33
 
 ## Parkmodul 2.0 – sauberer Schnitt
 
@@ -9,7 +9,7 @@
 - `amenity=parking` und `amenity=parking_entrance` werden geladen.
 - Nur explizites Straßenparken (`street_side`, `lane`, `on_kerb` usw.) wird ausgeschlossen.
 - Tankstellenmodul bleibt getrennt und unverändert.
-- Service Worker und Assets sind konsistent auf v5.32 versioniert.
+- Service Worker und Assets sind konsistent auf v5.33 versioniert.
 
 - Kleine UI-Aenderung: Nach Auswahl eines Adressvorschlags wird die Vorschlagsliste sofort geleert und geschlossen.
 
@@ -20,3 +20,7 @@
 - Regionaler Schwaben-Test: Manifest und Kacheln von GitHub Pages, kein Overpass.
 - Radiusfilter vor bestehender OSM-Filterung; Cache pro Manifest-Version.
 - Kachelverfügbarkeit ist kein Nachweis vollständiger regionaler Abdeckung.
+
+## v5.33
+- Deutschlandweiter Datenbestand; regionaler Testhinweis entfernt.
+- Erfolgreiche GPS-Ortung leert Suchfeld und Vorschlaege.
